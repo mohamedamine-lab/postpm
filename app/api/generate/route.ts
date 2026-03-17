@@ -73,10 +73,9 @@ async function callGeminiDirect(prompt: string, systemPrompt: string): Promise<s
         body: JSON.stringify(body),
       });
       if (res.status === 429) {
-        // Rate limited — wait and retry
-        const retryAfter = attempt < 2 ? (attempt + 1) * 60000 : 0;
-        if (retryAfter > 0) {
-          await new Promise(r => setTimeout(r, retryAfter));
+        // Rate limited — short retry then give up
+        if (attempt < 1) {
+          await new Promise(r => setTimeout(r, 3000));
           continue;
         }
         return null;
@@ -159,11 +158,11 @@ ${input}
 
 Generate 3 LinkedIn posts from this input. Each must have a different angle/approach. Remember: separate posts with ---POST_SEPARATOR--- on its own line.`;
 
-    // Try Gemini direct first, then OpenRouter, then fallback
-    let text = await callGeminiDirect(userPrompt, SYSTEM_PROMPT);
+    // Try OpenRouter first (reliable), then Gemini direct, then fallback
+    let text = await callOpenRouter(userPrompt, SYSTEM_PROMPT);
     
     if (!text || text.length < 100) {
-      text = await callOpenRouter(userPrompt, SYSTEM_PROMPT);
+      text = await callGeminiDirect(userPrompt, SYSTEM_PROMPT);
     }
 
     if (text && text.length >= 100) {
