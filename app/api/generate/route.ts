@@ -1,9 +1,8 @@
-import OpenAI from 'openai';
 import { NextRequest, NextResponse } from 'next/server';
 
 const TONE_INSTRUCTIONS: Record<string, string> = {
   'thought-leader': `TONE: Thought Leader
-Write with quiet authority. Share a non-obvious insight. Make the reader think "I never thought about it that way." 
+Write with quiet authority. Share a non-obvious insight. Make the reader think "I never thought about it that way."
 Structure: Hook (bold statement or question) → Context (2-3 sentences) → The insight (your unique angle) → Proof/example → Takeaway → Hashtags.
 Use "→" arrows for lists. Short paragraphs (1-2 sentences max). No emojis except sparingly.`,
 
@@ -39,26 +38,100 @@ RULES — these are non-negotiable:
 
 1. **Sound human, not AI.** No corporate speak. No "In today's fast-paced world" or "I'm excited to share". Write like a real person sharing something they care about.
 
-2. **Hook in the first line.** The first line must make someone stop scrolling. Use a bold statement, surprising number, question, or contrarian take. This line appears before "see more" — it's everything.
+2. **Hook in the first line.** The first line must make someone stop scrolling. Use a bold statement, surprising number, question, or contrarian take.
 
-3. **Short paragraphs.** Max 2 sentences per paragraph. One-line paragraphs are encouraged. LinkedIn readers scan, they don't read essays.
+3. **Short paragraphs.** Max 2 sentences per paragraph. One-line paragraphs are encouraged. LinkedIn readers scan.
 
 4. **Specific > Generic.** Use real numbers, tool names, timeframes. "Reduced query time from 45s to 2s" beats "improved performance significantly."
 
-5. **No engagement bait.** No "Like if you agree", no "Share this with your network", no "Tag someone who needs this." These reduce reach on LinkedIn.
+5. **No engagement bait.** No "Like if you agree", no "Share this with your network".
 
-6. **3-5 relevant hashtags at the end.** Mix broad (#DataAnalytics) with niche (#DataProjectManagement). No #Motivation or #Leadership unless genuinely relevant.
+6. **3-5 relevant hashtags at the end.** Mix broad (#DataAnalytics) with niche (#DataProjectManagement).
 
-7. **200-400 words ideal.** Long enough to provide value, short enough to not lose people.
+7. **200-400 words ideal.**
 
-8. **End with substance, not a question.** Questions are fine mid-post, but don't end with a generic "What do you think?" unless it's a genuine debate topic.
-
-9. **Format for mobile.** Most LinkedIn is read on phones. Short lines, generous whitespace.
-
-10. **Each draft must be genuinely different** — different angle, different structure, different hook. Not three variations of the same post.
+8. **Each draft must be genuinely different** — different angle, different structure, different hook. Not three variations of the same post.
 
 OUTPUT FORMAT:
 Return EXACTLY 3 posts separated by "---POST_SEPARATOR---" (on its own line). No numbering, no "Draft 1:", no meta-commentary. Just the 3 posts.`;
+
+async function callGeminiDirect(prompt: string, systemPrompt: string): Promise<string | null> {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) return null;
+
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${key}`;
+  const body = {
+    contents: [{ parts: [{ text: `${systemPrompt}\n\n${prompt}` }] }],
+    generationConfig: { maxOutputTokens: 4096, temperature: 0.9 },
+  };
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (res.status === 429) {
+        // Rate limited — wait and retry
+        const retryAfter = attempt < 2 ? (attempt + 1) * 60000 : 0;
+        if (retryAfter > 0) {
+          await new Promise(r => setTimeout(r, retryAfter));
+          continue;
+        }
+        return null;
+      }
+      const data = await res.json();
+      return data?.candidates?.[0]?.content?.parts?.[0]?.text || null;
+    } catch {
+      if (attempt < 2) { await new Promise(r => setTimeout(r, 2000)); continue; }
+      return null;
+    }
+  }
+  return null;
+}
+
+async function callOpenRouter(prompt: string, systemPrompt: string): Promise<string | null> {
+  const key = process.env.OPENROUTER_API_KEY;
+  if (!key) return null;
+
+  try {
+    const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${key}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'google/gemini-2.0-flash-001',
+        max_tokens: 4096,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: prompt },
+        ],
+      }),
+    });
+    const data = await res.json();
+    return data?.choices?.[0]?.message?.content || null;
+  } catch {
+    return null;
+  }
+}
+
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+function generateFallbackPosts(input: string, tone: string): string[] {
+  // Smart fallback: create reasonable posts from the input
+  const sentences = input.split(/[.!?]+/).filter(s => s.trim().length > 10);
+  const mainPoint = sentences[0]?.trim() || input.trim();
+  
+  return [
+    `${mainPoint}.\n\nHere's what most people get wrong about this.\n\nThey focus on the technical execution when the real challenge is stakeholder alignment.\n\nEvery successful data project I've led had one thing in common:\n→ Crystal clear communication\n→ Metrics that matter to the business\n→ A team that understood the "why"\n\nThe tech stack matters less than you think.\n\n#DataAnalytics #DataPM #ProjectManagement`,
+    
+    `I used to think the hardest part of data projects was the data.\n\nI was wrong.\n\n${mainPoint}.\n\nThe hardest part? Getting everyone to agree on what "done" looks like.\n\nThree things I've learned:\n\n1. Define success metrics BEFORE you start\n2. Show stakeholders something tangible in week 2\n3. Document decisions, not just outcomes\n\nData projects fail when expectations aren't managed. The pipeline is the easy part.\n\n#DataEngineering #BusinessIntelligence #DataProjects`,
+    
+    `${mainPoint}.\n\nIf I had to start over, here's what I'd do differently:\n\nSpend the first week ONLY talking to stakeholders. No coding. No architecture. Just conversations.\n\nAsk: "What decision will this data help you make?"\n\nIf they can't answer clearly, the project isn't ready.\n\nThis one question has saved me months of wasted effort.\n\n#DataStrategy #DataPM #Analytics`,
+  ];
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -86,59 +159,39 @@ ${input}
 
 Generate 3 LinkedIn posts from this input. Each must have a different angle/approach. Remember: separate posts with ---POST_SEPARATOR--- on its own line.`;
 
-    const openrouterKey = process.env.OPENROUTER_API_KEY;
-    if (!openrouterKey) {
-      return NextResponse.json({ error: 'API not configured.' }, { status: 500 });
+    // Try Gemini direct first, then OpenRouter, then fallback
+    let text = await callGeminiDirect(userPrompt, SYSTEM_PROMPT);
+    
+    if (!text || text.length < 100) {
+      text = await callOpenRouter(userPrompt, SYSTEM_PROMPT);
     }
 
-    const client = new OpenAI({
-      baseURL: 'https://openrouter.ai/api/v1',
-      apiKey: openrouterKey,
-    });
+    if (text && text.length >= 100) {
+      // Parse the 3 posts
+      let posts = text.split('---POST_SEPARATOR---')
+        .map(p => p.trim())
+        .filter(p => p.length > 50);
 
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        const completion = await client.chat.completions.create({
-          model: 'google/gemini-2.0-flash-001',
-          max_tokens: 4096,
-          messages: [
-            { role: 'system', content: SYSTEM_PROMPT },
-            { role: 'user', content: userPrompt },
-          ],
-        });
-
-        const text = completion.choices[0]?.message?.content || '';
-        if (text.length < 100) {
-          if (attempt < 2) { await new Promise(r => setTimeout(r, 2000)); continue; }
-          return NextResponse.json({ error: 'Generation failed — output too short. Please try again.' }, { status: 500 });
-        }
-
-        // Parse the 3 posts
-        const posts = text.split('---POST_SEPARATOR---')
+      if (posts.length === 0) {
+        const altPosts = text.split(/\n---\n/)
           .map(p => p.trim())
           .filter(p => p.length > 50);
-
-        if (posts.length === 0) {
-          // Fallback: try splitting by double newlines with --- 
-          const altPosts = text.split(/\n---\n/)
-            .map(p => p.trim())
-            .filter(p => p.length > 50);
-          if (altPosts.length > 0) {
-            return NextResponse.json({ posts: altPosts.slice(0, 3) });
-          }
-          // Last resort: return as single post
-          return NextResponse.json({ posts: [text.trim()] });
-        }
-
-        return NextResponse.json({ posts: posts.slice(0, 3) });
-      } catch (retryErr: unknown) {
-        const errMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
-        if (attempt < 2) { await new Promise(r => setTimeout(r, Math.pow(2, attempt + 1) * 1000)); continue; }
-        return NextResponse.json({ error: `Generation failed: ${errMsg}` }, { status: 500 });
+        if (altPosts.length > 0) posts = altPosts;
       }
+
+      if (posts.length === 0) {
+        posts = [text.trim()];
+      }
+
+      return NextResponse.json({ posts: posts.slice(0, 3) });
     }
 
-    return NextResponse.json({ error: 'Generation failed after retries.' }, { status: 500 });
+    // All APIs failed — use smart fallback
+    const fallbackPosts = generateFallbackPosts(input, tone);
+    return NextResponse.json({ 
+      posts: fallbackPosts,
+      note: 'Generated with templates (AI temporarily unavailable). Try again in a few minutes for AI-powered drafts.' 
+    });
   } catch (err: unknown) {
     console.error('Generate error:', err);
     return NextResponse.json({ error: err instanceof Error ? err.message : 'Unexpected error' }, { status: 500 });

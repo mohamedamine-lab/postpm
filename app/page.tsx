@@ -65,6 +65,7 @@ function AppSection() {
   const [posts, setPosts] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [note, setNote] = useState('');
   const [toast, setToast] = useState('');
   const [generationCount, setGenerationCount] = useState(0);
   const resultsRef = useRef<HTMLDivElement>(null);
@@ -88,6 +89,7 @@ function AppSection() {
 
     setLoading(true);
     setError('');
+    setNote('');
     setPosts([]);
 
     try {
@@ -98,6 +100,7 @@ function AppSection() {
       });
       const data = await res.json();
       if (data.error) { setError(data.error); setLoading(false); return; }
+      if (data.note) setNote(data.note);
       if (data.posts && data.posts.length > 0) {
         setPosts(data.posts);
         const newCount = generationCount + 1;
@@ -220,6 +223,11 @@ function AppSection() {
       {posts.length > 0 && (
         <div ref={resultsRef} className="mt-10 space-y-6">
           <h3 className="text-xl font-bold text-brand-text">Your drafts</h3>
+          {note && (
+            <div className="bg-brand-warning/10 border border-brand-warning/20 rounded-xl px-4 py-3 text-sm text-brand-warning">
+              ℹ️ {note}
+            </div>
+          )}
           {posts.map((post, i) => (
             <div key={i} className="bg-brand-surface border border-brand-border rounded-2xl overflow-hidden group hover:border-brand-accent/30 transition">
               <div className="flex items-center justify-between px-5 py-3 border-b border-brand-border bg-brand-base">
